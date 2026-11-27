@@ -78,6 +78,21 @@ dropping the oldest conversation history first. The question check gives the mod
 tokens and 20 seconds; a reasoning model that thinks for longer fails that check open,
 so with such a model you may prefer `GUARDRAIL_INPUT_CHECK=off`.
 
+On a Mac, run the model in the Ollama app instead: Docker on macOS cannot use the
+GPU, so the `ollama` service runs on the CPU. `OLLAMA_CONTEXT_LENGTH` only applies to
+that container, so give the host model its context window with a Modelfile:
+
+```bash
+ollama pull qwen3:8b && ollama pull nomic-embed-text
+printf 'FROM qwen3:8b\nPARAMETER num_ctx 16384\n' > Modelfile
+ollama create qwen3-8b-16k -f Modelfile
+```
+
+Then in `.env` use the Ollama block with `LLM_BASE_URL=http://host.docker.internal:11434/v1`,
+`LLM_MODEL=qwen3-8b-16k` and `LLM_MAX_CONTEXT_CHARS=40000`, and start without the profile:
+`docker compose up -d --build`. 16K fits a 16 GB Mac; with 32 GB or more, use
+`num_ctx 32768` and `LLM_MAX_CONTEXT_CHARS=90000`.
+
 ### Switching embedding models
 
 The vector index is tied to the embedding model that built it, and the app refuses to
