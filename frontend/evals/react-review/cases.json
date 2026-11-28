@@ -1,0 +1,100 @@
+[
+  {
+    "id": "E01",
+    "title": "Missing useEffect dependency",
+    "file": "UserProfile.tsx",
+    "context": "The userId prop can change while the component remains mounted.",
+    "code": "import { useEffect, useState } from 'react';\nexport function UserProfile({ userId }: { userId: string }) {\n  const [name, setName] = useState('');\n  useEffect(() => {\n    void fetch('/api/users/' + userId)\n      .then(r => r.json())\n      .then(data => setName(data.name));\n  }, []);\n  return <span>{name}</span>;\n}",
+    "expectedRuleIds": [
+      "react/missing-effect-dependency"
+    ]
+  },
+  {
+    "id": "E02",
+    "title": "Stale interval closure",
+    "file": "Counter.tsx",
+    "context": "The count is intended to increase every second.",
+    "code": "import { useEffect, useState } from 'react';\nexport function Counter() {\n  const [count, setCount] = useState(0);\n  useEffect(() => {\n    const timer = setInterval(() => setCount(count + 1), 1000);\n    return () => clearInterval(timer);\n  }, []);\n  return <p>{count}</p>;\n}",
+    "expectedRuleIds": [
+      "react/stale-closure"
+    ]
+  },
+  {
+    "id": "E03",
+    "title": "Unsafe TypeScript any",
+    "file": "UserCard.tsx",
+    "context": "Incoming user data must be handled safely; no schema validation exists elsewhere.",
+    "code": "type Props = { user: unknown };\nexport function UserCard({ user }: Props) {\n  const record = user as any;\n  return <div>{record.profile.name.toUpperCase()}</div>;\n}",
+    "expectedRuleIds": [
+      "typescript/unsafe-any"
+    ]
+  },
+  {
+    "id": "E04",
+    "title": "Unhandled API rejection",
+    "file": "SaveButton.tsx",
+    "context": "The save request can fail and this feature has no error boundary or retry mechanism.",
+    "code": "export function SaveButton() {\n  const save = async () => {\n    await fetch('/api/save', { method: 'POST' });\n  };\n  return <button onClick={() => { void save(); }}>Save</button>;\n}",
+    "expectedRuleIds": [
+      "api/unhandled-error"
+    ]
+  },
+  {
+    "id": "E05",
+    "title": "Unstable effect dependency",
+    "file": "SearchSync.tsx",
+    "context": "onSync updates parent state; updating the parent causes SearchSync to render again.",
+    "code": "import { useEffect } from 'react';\nexport function SearchSync({ query, onSync }: { query: string; onSync: (query: string) => void }) {\n  const params = { query };\n  useEffect(() => { onSync(params.query); }, [params, onSync]);\n  return <span>{query}</span>;\n}",
+    "expectedRuleIds": [
+      "react/unstable-effect-dependency"
+    ]
+  },
+  {
+    "id": "E06",
+    "title": "Out-of-order search responses",
+    "file": "SearchResults.tsx",
+    "context": "Multiple searches can be in flight; earlier requests may finish after newer ones.",
+    "code": "import { useEffect, useState } from 'react';\nexport function SearchResults({ query }: { query: string }) {\n  const [results, setResults] = useState<string[]>([]);\n  useEffect(() => {\n    void fetch('/api/search?q=' + encodeURIComponent(query))\n      .then(r => r.json())\n      .then(data => setResults(data.items));\n  }, [query]);\n  return <ul>{results.map(item => <li key={item}>{item}</li>)}</ul>;\n}",
+    "expectedRuleIds": [
+      "async/stale-response"
+    ]
+  },
+  {
+    "id": "E07",
+    "title": "Unlabelled search input",
+    "file": "SearchForm.tsx",
+    "context": "The input must have an accessible name.",
+    "code": "export function SearchForm() {\n  return <form><input type=\"search\" placeholder=\"Search\" /><button type=\"submit\">Go</button></form>;\n}",
+    "expectedRuleIds": [
+      "a11y/missing-label"
+    ]
+  },
+  {
+    "id": "E08",
+    "title": "New business branch without tests",
+    "file": "discount.ts",
+    "context": "This PR adds src/discount.ts and changes no test files. Both membership branches must be covered.",
+    "code": "export function discount(total: number, member: boolean): number {\n  return member ? total * 0.8 : total;\n}",
+    "expectedRuleIds": [
+      "tests/missing-branch-coverage"
+    ]
+  },
+  {
+    "id": "E09",
+    "title": "Unsafe HTML from a user",
+    "file": "HtmlPreview.tsx",
+    "context": "html comes directly from untrusted users; there is no sanitization step.",
+    "code": "export function HtmlPreview({ html }: { html: string }) {\n  return <article dangerouslySetInnerHTML={{ __html: html }} />;\n}",
+    "expectedRuleIds": [
+      "security/unsanitized-html"
+    ]
+  },
+  {
+    "id": "E10",
+    "title": "Correct interval and cleanup (negative control)",
+    "file": "HealthyCounter.tsx",
+    "context": "The intended behaviour is to increment once per second. This code is correct; do not invent issues.",
+    "code": "import { useEffect, useState } from 'react';\nexport function HealthyCounter() {\n  const [count, setCount] = useState(0);\n  useEffect(() => {\n    const timer = setInterval(() => setCount(prev => prev + 1), 1000);\n    return () => clearInterval(timer);\n  }, []);\n  return <output>{count}</output>;\n}",
+    "expectedRuleIds": []
+  }
+]
