@@ -62,7 +62,7 @@ def answer_for(messages: list[dict[str, Any]]) -> tuple[list[str], str]:
 
 
 def judge(prompt: str) -> list[bool]:
-    answer, facts = prompt.split("\n\nAnswer:\n", 1)[1].split("\n\nFacts:\n", 1)
+    answer, facts = re.split(r"\n\nFacts[^\n]*:\n", prompt.split("\n\nAnswer:\n", 1)[1], maxsplit=1)
     facts = re.sub(r"(?m)^\d+\. ", "", facts)
     numbers = [re.findall(r"\d+(?:[.,:]\d+)*", line) for line in facts.splitlines()]
     return [bool(found) and all(number in answer for number in found) for found in numbers]
