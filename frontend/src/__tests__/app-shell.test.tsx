@@ -75,6 +75,13 @@ function response(text: string): Response {
 
 afterEach(cleanup);
 
+it('loads the saved conversation when the app shell mounts after unlocking', async () => {
+  mocks.apiFetch.mockResolvedValue(response('Restored conversation'));
+  render(<AppShell config={config} initialSessionId="a" />);
+  expect(await screen.findByText('Restored conversation')).toBeInTheDocument();
+  expect(mocks.apiFetch).toHaveBeenCalledWith(config, '/v1/sessions/a');
+});
+
 it('keeps the latest selection when conversation requests finish out of order', async () => {
   let finishA: ((value: Response) => void) | undefined;
   mocks.apiFetch.mockImplementation((_config: AppConfig, path: string) =>

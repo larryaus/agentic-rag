@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { App } from './App';
-import { clearTokens, completeCallback } from './auth/auth';
+import { completeCallback, continueDeviceUnlockRecovery } from './auth/auth';
 import { loadConfig } from './config';
 import { registerServiceWorker } from './pwa';
 import './styles.css';
@@ -13,11 +13,16 @@ async function start(): Promise<void> {
     try {
       await completeCallback(loadConfig());
     } catch (cause) {
-      clearTokens();
       authError =
         cause instanceof Error ? cause.message : 'Authentication failed';
     } finally {
       window.history.replaceState({}, '', '/');
+    }
+  } else {
+    try {
+      await continueDeviceUnlockRecovery(loadConfig());
+    } catch (cause) {
+      authError = cause instanceof Error ? cause.message : 'Could not restart sign-in';
     }
   }
   const root = document.getElementById('root');

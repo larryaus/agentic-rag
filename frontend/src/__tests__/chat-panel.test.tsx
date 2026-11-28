@@ -85,6 +85,48 @@ describe('ChatPanel session assignment', () => {
 });
 
 describe('ChatPanel request isolation', () => {
+  it('does not open a citation when its download arrives after unmount', async () => {
+    let finishDownload: ((payload: { url: string }) => void) | undefined;
+    const json = vi.fn(() => new Promise<{ url: string }>((resolve) => {
+      finishDownload = resolve;
+    }));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    mocks.apiFetch.mockResolvedValueOnce({ json });
+    const view = render(
+      <ChatPanel
+        config={config}
+        initialMessages={[
+          {
+            role: 'assistant',
+            content: 'See the handbook [ref:1].',
+            createdAt: '2026-10-05T00:00:00Z',
+            citations: [
+              {
+                ref: 1,
+                title: 'Handbook',
+                documentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+                score: 0.9,
+                snippet: 'Annual leave policy',
+              },
+            ],
+          },
+        ]}
+        onSession={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open citation 1' }));
+    await waitFor(() => expect(json).toHaveBeenCalledOnce());
+    view.unmount();
+    await act(async () => {
+      finishDownload?.({ url: 'https://download.example.test/handbook' });
+    });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(mocks.apiFetch.mock.lastCall?.[2]?.signal?.aborted).toBe(true);
+  });
+
   it('refreshes a completed session only once when navigation aborts before the stream closes', async () => {
     let emit: ((event: SseEvent) => void) | undefined;
     let finish: (() => void) | undefined;

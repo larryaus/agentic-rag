@@ -521,12 +521,22 @@ app. The service worker caches only the page shell and its hashed assets, never 
 responses, and is registered in production builds only.
 
 Sign-in tokens are kept in `localStorage` so the installed app stays signed in between
-launches; **Sign out** clears them, and a refresh token the provider rejects sends the
+launches. **Sign out** clears them, and a refresh token the provider rejects sends the
 user back to the sign-in screen.
+
+On a supported device, sign in and open the sidebar to select **Enable device unlock**,
+then **Confirm device unlock**. The app encrypts the saved session and locks when it
+goes into the background or is reopened. **Unlock** uses your device's fingerprint,
+face recognition, or device passcode through your passkey provider. This requires an
+HTTPS site and a browser and passkey provider that support WebAuthn PRF. If the passkey
+is unavailable, **Sign in again** lets you verify your account and start a new session
+with the local lock turned off.
 
 If the answer stream drops (iOS suspends an app that is sent to the background), the
 server still finishes and saves the turn. When the app is back in front, the chat panel
 reads the conversation back and shows the saved answer, polling until it is written.
+After unlocking the app, reopen the conversation from the sidebar if the answer was
+still being written when the app locked.
 
 Remove everything with `npx -w infra cdk destroy --all`. The stacks use `DESTROY`
 removal policies for convenience; a production system should retain its data.

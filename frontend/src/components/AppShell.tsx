@@ -1,5 +1,5 @@
 import type { MessageView, SessionDetail } from '@kb/shared';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { AppConfig } from '../config';
 import { apiFetch } from '../api/http';
@@ -8,31 +8,43 @@ import { ChatPanel } from './ChatPanel';
 import { DocumentPanel } from './DocumentPanel';
 import { SessionList } from './SessionList';
 
-export function AppShell(props: { config: AppConfig }): React.JSX.Element {
-  const [sessionId, setSessionId] = useState<string>();
+export function AppShell(props: {
+  config: AppConfig;
+  deviceUnlockControls?: React.ReactNode;
+  initialSessionId?: string;
+  onSessionChange?: (id: string | undefined) => void;
+}): React.JSX.Element {
+  const { config, onSessionChange } = props;
+  const initialSessionId = useRef(props.initialSessionId);
+  const [sessionId, setSessionId] = useState(props.initialSessionId);
   const [messages, setMessages] = useState<MessageView[]>([]);
   const [sessionVersion, setSessionVersion] = useState(0);
   const [conversationVersion, setConversationVersion] = useState(0);
-  const [loadingSession, setLoadingSession] = useState(false);
+  const [loadingSession, setLoadingSession] = useState(props.initialSessionId !== undefined);
   const [sessionError, setSessionError] = useState('');
   // Phone-width layouts keep the sidebar in a drawer; wider ones ignore this.
   const [menuOpen, setMenuOpen] = useState(false);
   const selectionVersion = useRef(0);
 
-  const selectSession = async (id: string): Promise<void> => {
+  const showSession = useCallback((id: string | undefined): void => {
+    setSessionId(id);
+    onSessionChange?.(id);
+  }, [onSessionChange]);
+
+  const selectSession = useCallback(async (id: string): Promise<void> => {
     const selection = ++selectionVersion.current;
     setLoadingSession(true);
     setSessionError('');
     setConversationVersion((value) => value + 1);
     try {
-      const response = await apiFetch(props.config, `/v1/sessions/${id}`);
+      const response = await apiFetch(config, `/v1/sessions/${id}`);
       const detail = (await response.json()) as SessionDetail;
       if (selection !== selectionVersion.current) return;
-      setSessionId(id);
+      showSession(id);
       setMessages(detail.messages);
     } catch (cause) {
       if (selection !== selectionVersion.current) return;
-      setSessionId(undefined);
+      showSession(undefined);
       setMessages([]);
       setSessionError(
         cause instanceof Error ? cause.message : 'Could not load conversation',
@@ -40,7 +52,12 @@ export function AppShell(props: { config: AppConfig }): React.JSX.Element {
     } finally {
       if (selection === selectionVersion.current) setLoadingSession(false);
     }
-  };
+  }, [config, showSession]);
+
+  useEffect(() => {
+    if (initialSessionId.current !== undefined) void selectSession(initialSessionId.current);
+    return () => { selectionVersion.current += 1; };
+  }, [selectSession]);
 
   return (
     <div className={menuOpen ? 'app-shell menu-open' : 'app-shell'}>
@@ -63,6 +80,7 @@ export function AppShell(props: { config: AppConfig }): React.JSX.Element {
         </button>
       </header>
       <aside>
+        {props.deviceUnlockControls}
         <SessionList
           config={props.config}
           {...(sessionId === undefined ? {} : { activeSessionId: sessionId })}
@@ -77,7 +95,7 @@ export function AppShell(props: { config: AppConfig }): React.JSX.Element {
             setLoadingSession(false);
             setSessionError('');
             setConversationVersion((value) => value + 1);
-            setSessionId(undefined);
+            showSession(undefined);
             setMessages([]);
           }}
         />
@@ -104,7 +122,7 @@ export function AppShell(props: { config: AppConfig }): React.JSX.Element {
             config={props.config}
             {...(sessionId === undefined ? {} : { sessionId })}
             initialMessages={messages}
-            onSession={setSessionId}
+            onSession={showSession}
             onCompleted={() => setSessionVersion((value) => value + 1)}
           />
         )}

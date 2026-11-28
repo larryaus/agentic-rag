@@ -477,6 +477,78 @@ p {
   line-height: 1.6;
 }
 
+.device-unlock-settings {
+  padding: 16px;
+  border-bottom: 1px solid #d7dee5;
+}
+
+.device-unlock-settings h2 {
+  margin-bottom: 6px;
+  font-size: 1rem;
+}
+
+.device-unlock-settings > p:not(.error-banner),
+.device-unlock-recovery > p {
+  color: #526674;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.device-unlock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.device-unlock-actions .primary-button {
+  width: auto;
+}
+
+.device-unlock-card {
+  padding: clamp(24px, 8vw, 38px);
+}
+
+.device-unlock-recovery {
+  margin-top: 18px;
+  border-top: 1px solid #d7dee5;
+  padding-top: 8px;
+}
+
+.device-unlock-recovery > p,
+.device-unlock-status {
+  margin-bottom: 0;
+}
+
+.device-unlock-status:not(:empty) {
+  margin-top: 8px;
+}
+
+.device-unlock-secondary {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px;
+  color: #174e44;
+  background: transparent;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.device-unlock-recovery .device-unlock-secondary {
+  padding-inline: 0;
+}
+
+.device-unlock-card button,
+.device-unlock-settings button {
+  min-height: 44px;
+}
+
+.device-unlock-card button:disabled,
+.device-unlock-settings button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .error-banner {
   margin: 10px 0;
   border-radius: 8px;

@@ -5,26 +5,30 @@
 import { JwtVerifier } from 'aws-jwt-verify';
 
 import type { AppConfig } from '../config';
+import {
+  clearSession,
+  getSessionStatus,
+  isCurrentSession,
+  readActiveSession,
+  sessionVersion,
+  storeNewSession,
+  storeRefreshedSession,
+  type TokenSet,
+} from './session';
 
 const VERIFIER_KEY = 'kb.auth.codeVerifier';
 const STATE_KEY = 'kb.auth.state';
 const NONCE_KEY = 'kb.auth.nonce';
-const TOKENS_KEY = 'kb.auth.tokens';
-
-// Tokens live in localStorage so a sign-in outlasts the tab: iOS discards an installed
-// app's session storage whenever it cold-starts. The one-time PKCE values above stay in
-// sessionStorage, which is all a single redirect round trip needs.
-const tokenStore = (): Storage => localStorage;
+const RECOVERY_TIME_KEY = 'kb.auth.recoveryTime';
+const RECOVERY_LOGOUT_KEY = 'kb.auth.recoveryLogout';
 
 /** The identity provider answered a token request and refused it. */
 class TokenRejectedError extends Error {}
 
-export type TokenSet = {
-  accessToken: string;
-  idToken: string;
-  refreshToken: string;
-  expiresAt: number;
-};
+export type { TokenSet } from './session';
+
+type SessionVersion = ReturnType<typeof sessionVersion>;
+let pendingRefresh: { version: SessionVersion; request: Promise<string> } | undefined;
 
 type TokenResponse = {
   access_token?: unknown;
@@ -103,13 +107,18 @@ async function tokenRequest(
   return (await response.json()) as TokenResponse;
 }
 
-export async function beginLogin(config: AppConfig): Promise<void> {
+export async function beginLogin(config: AppConfig, recovery = false): Promise<void> {
   const codeVerifier = randomValue(64);
   const state = randomValue();
   const nonce = randomValue();
   sessionStorage.setItem(VERIFIER_KEY, codeVerifier);
   sessionStorage.setItem(STATE_KEY, state);
   sessionStorage.setItem(NONCE_KEY, nonce);
+  if (recovery) {
+    sessionStorage.setItem(RECOVERY_TIME_KEY, String(Math.floor(Date.now() / 1000)));
+  } else {
+    sessionStorage.removeItem(RECOVERY_TIME_KEY);
+  }
 
   const params = new URLSearchParams({
     response_type: 'code',
@@ -121,6 +130,7 @@ export async function beginLogin(config: AppConfig): Promise<void> {
     state,
     nonce,
   });
+  if (recovery && config.oidcLogoutMode === 'oidc') params.set('prompt', 'login');
   window.location.assign(
     `${config.oidcAuthorizeUrl}?${params.toString()}`,
   );
@@ -130,6 +140,7 @@ async function verifyCallbackIdToken(
   config: AppConfig,
   idToken: string,
   nonce: string,
+  recoveryTime: string | null,
 ): Promise<void> {
   const verifier = JwtVerifier.create({
     issuer: config.oidcIssuer,
@@ -141,17 +152,24 @@ async function verifyCallbackIdToken(
       if (payload.nonce !== nonce) {
         throw new Error('ID token nonce mismatch');
       }
+      if (recoveryTime !== null && (
+        typeof payload.auth_time !== 'number' || !(payload.auth_time >= Number(recoveryTime))
+      )) {
+        throw new Error('A fresh sign-in is required to reset device unlock.');
+      }
     },
   });
 }
 
 export async function completeCallback(config: AppConfig): Promise<TokenSet> {
+  const existingSession = sessionVersion();
   const params = new URLSearchParams(window.location.search);
   const code = params.get('code');
   const returnedState = params.get('state');
   const expectedState = sessionStorage.getItem(STATE_KEY);
   const codeVerifier = sessionStorage.getItem(VERIFIER_KEY);
   const nonce = sessionStorage.getItem(NONCE_KEY);
+  const recoveryTime = sessionStorage.getItem(RECOVERY_TIME_KEY);
   try {
     if (
       code === null ||
@@ -174,40 +192,27 @@ export async function completeCallback(config: AppConfig): Promise<TokenSet> {
       }),
     );
     const tokens = parseTokenResponse(response);
-    await verifyCallbackIdToken(config, tokens.idToken, nonce);
-    tokenStore().setItem(TOKENS_KEY, JSON.stringify(tokens));
+    await verifyCallbackIdToken(config, tokens.idToken, nonce, recoveryTime);
+    storeNewSession(existingSession, tokens, recoveryTime !== null);
     return tokens;
   } finally {
     sessionStorage.removeItem(VERIFIER_KEY);
     sessionStorage.removeItem(STATE_KEY);
     sessionStorage.removeItem(NONCE_KEY);
+    sessionStorage.removeItem(RECOVERY_TIME_KEY);
   }
 }
 
 export function readTokens(): TokenSet | undefined {
-  const raw = tokenStore().getItem(TOKENS_KEY);
-  if (raw === null) return undefined;
-  try {
-    const value = JSON.parse(raw) as Partial<TokenSet>;
-    if (
-      typeof value.accessToken !== 'string' ||
-      typeof value.idToken !== 'string' ||
-      typeof value.refreshToken !== 'string' ||
-      typeof value.expiresAt !== 'number'
-    ) {
-      return undefined;
-    }
-    return value as TokenSet;
-  } catch {
-    return undefined;
-  }
+  return readActiveSession()?.tokens;
 }
 
 export async function getAccessToken(config: AppConfig): Promise<string> {
-  const tokens = readTokens();
-  if (tokens === undefined) {
+  const session = readActiveSession();
+  if (session === undefined) {
     throw new Error('Not signed in');
   }
+  const { tokens, ...version } = session;
   if (tokens.expiresAt - Date.now() > 5 * 60 * 1000) {
     return tokens.accessToken;
   }
@@ -215,6 +220,21 @@ export async function getAccessToken(config: AppConfig): Promise<string> {
     clearTokens();
     throw new Error('Session expired');
   }
+  if (pendingRefresh !== undefined && isCurrentSession(pendingRefresh.version)) {
+    return pendingRefresh.request;
+  }
+  const request = refreshAccessToken(config, version, tokens.refreshToken);
+  pendingRefresh = { version, request };
+  try {
+    return await request;
+  } finally {
+    if (pendingRefresh?.request === request) pendingRefresh = undefined;
+  }
+}
+
+async function refreshAccessToken(
+  config: AppConfig, version: SessionVersion, refreshToken: string,
+): Promise<string> {
   let response: TokenResponse;
   try {
     response = await tokenRequest(
@@ -222,31 +242,54 @@ export async function getAccessToken(config: AppConfig): Promise<string> {
       new URLSearchParams({
         grant_type: 'refresh_token',
         client_id: config.oidcClientId,
-        refresh_token: tokens.refreshToken,
+        refresh_token: refreshToken,
       }),
     );
   } catch (cause) {
     // A stored refresh token eventually expires or is revoked. Return to the sign-in
     // screen then; a network failure keeps the session so it can be retried.
     if (cause instanceof TokenRejectedError) {
-      clearTokens();
-      window.location.assign(window.location.origin);
+      if (isCurrentSession(version)) {
+        clearTokens();
+        window.location.assign(window.location.origin);
+      }
       throw new Error('Session expired');
     }
     throw cause;
   }
-  const refreshed = parseTokenResponse(response, tokens.refreshToken);
-  tokenStore().setItem(TOKENS_KEY, JSON.stringify(refreshed));
+  const refreshed = parseTokenResponse(response, refreshToken);
+  await storeRefreshedSession(version, refreshed);
   return refreshed.accessToken;
 }
 
 export function clearTokens(): void {
-  tokenStore().removeItem(TOKENS_KEY);
+  clearSession();
 }
 
 export function logout(config: AppConfig): void {
   const idToken = readTokens()?.idToken;
   clearTokens();
+  redirectToLogout(config, idToken);
+}
+
+export async function beginDeviceUnlockRecovery(config: AppConfig): Promise<void> {
+  if (config.oidcLogoutMode === 'oidc') {
+    await beginLogin(config, true);
+    return;
+  }
+  // Cognito's classic hosted UI ignores prompt=login. Clear its browser SSO before
+  // authorizing again, and keep the local vault until fresh authentication is verified.
+  sessionStorage.setItem(RECOVERY_LOGOUT_KEY, 'true');
+  redirectToLogout(config);
+}
+
+export async function continueDeviceUnlockRecovery(config: AppConfig): Promise<void> {
+  if (sessionStorage.getItem(RECOVERY_LOGOUT_KEY) === null) return;
+  sessionStorage.removeItem(RECOVERY_LOGOUT_KEY);
+  if (getSessionStatus() === 'locked') await beginLogin(config, true);
+}
+
+function redirectToLogout(config: AppConfig, idToken?: string): void {
   const params = new URLSearchParams({ client_id: config.oidcClientId });
   if (config.oidcLogoutMode === 'cognito') {
     params.set('logout_uri', window.location.origin);

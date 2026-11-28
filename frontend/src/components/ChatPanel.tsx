@@ -1,5 +1,5 @@
 import type { Citation, MessageView, SseEvent } from '@kb/shared';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AppConfig } from '../config';
 import { getAccessToken } from '../auth/auth';
@@ -32,6 +32,7 @@ export function ChatPanel(props: {
   const [status, setStatus] = useState('');
   const currentCitations = useRef<Citation[]>([]);
   const activeRequest = useRef<AbortController | undefined>(undefined);
+  const citationRequests = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => {
     setMessages(props.initialMessages);
@@ -44,13 +45,35 @@ export function ChatPanel(props: {
     };
   }, [props.initialMessages]);
 
+  useLayoutEffect(() => {
+    const requests = new AbortController();
+    citationRequests.current = requests;
+    // Cancel synchronously when the conversation leaves the screen, including on lock.
+    return () => {
+      requests.abort();
+      citationRequests.current = undefined;
+    };
+  }, [props.initialMessages]);
+
   const openCitation = async (citation: Citation): Promise<void> => {
-    const response = await apiFetch(
-      props.config,
-      `/v1/documents/${encodeURIComponent(citation.documentId)}/download`,
-    );
-    const payload = (await response.json()) as { url: string };
-    window.open(payload.url, '_blank', 'noopener,noreferrer');
+    const signal = citationRequests.current?.signal;
+    if (signal === undefined) return;
+    try {
+      const response = await apiFetch(
+        props.config,
+        `/v1/documents/${encodeURIComponent(citation.documentId)}/download`,
+        { signal },
+      );
+      const payload = (await response.json()) as { url: string };
+      if (signal.aborted) return;
+      window.open(payload.url, '_blank', 'noopener,noreferrer');
+    } catch (cause) {
+      if (!signal.aborted) {
+        setStatus(
+          cause instanceof Error ? cause.message : 'Could not open the citation',
+        );
+      }
+    }
   };
 
   const handleEvent = (event: SseEvent): void => {

@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
+import { JwtVerifier } from 'aws-jwt-verify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { beginLogin, getAccessToken, logout, readTokens } from '../auth/auth';
+import {
+  beginDeviceUnlockRecovery,
+  beginLogin,
+  completeCallback,
+  continueDeviceUnlockRecovery,
+  getAccessToken,
+  logout,
+  readTokens,
+} from '../auth/auth';
 import type { AppConfig } from '../config';
 
 const config: AppConfig = {
@@ -102,5 +111,53 @@ describe('generic OIDC sign-in', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await expect(getAccessToken(config)).rejects.toThrow('Token exchange failed');
     expect(readTokens()).toMatchObject({ refreshToken: 'r' });
+  });
+});
+
+describe('device unlock recovery', () => {
+  const lockedRecord = JSON.stringify({ format: 'device-unlock-v1' });
+
+  it('uses Cognito logout before starting a new PKCE sign-in and keeps the lock in place', async () => {
+    const cognito = { ...config, oidcLogoutMode: 'cognito' } as const;
+    localStorage.setItem('kb.auth.tokens', lockedRecord);
+    await beginDeviceUnlockRecovery(cognito);
+    expect(target().searchParams.get('logout_uri')).toBe(window.location.origin);
+    assign.mockClear();
+
+    await continueDeviceUnlockRecovery(cognito);
+    expect(target().searchParams.get('code_challenge_method')).toBe('S256');
+    expect(target().searchParams.get('state')).toBe(sessionStorage.getItem('kb.auth.state'));
+    expect(localStorage.getItem('kb.auth.tokens')).toBe(lockedRecord);
+  });
+
+  it('requires fresh provider authentication before replacing a locked session', async () => {
+    localStorage.setItem('kb.auth.tokens', lockedRecord);
+    let authTime = 1;
+    const verify = async (_token: string, options: {
+      customJwtCheck: (jwt: { payload: { nonce: string | null; auth_time: number } }) => void;
+    }): Promise<void> => {
+      options.customJwtCheck({ payload: {
+        nonce: sessionStorage.getItem('kb.auth.nonce'), auth_time: authTime,
+      } });
+    };
+    vi.spyOn(JwtVerifier, 'create').mockReturnValue({ verify } as unknown as ReturnType<typeof JwtVerifier.create>);
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      Response.json({ access_token: 'a', id_token: 'i', refresh_token: 'r', expires_in: 3600 }),
+    ));
+    const startRecovery = async (): Promise<void> => {
+      assign.mockClear();
+      await beginDeviceUnlockRecovery(config);
+      expect(target().searchParams.get('prompt')).toBe('login');
+      window.location.search = `?code=auth-code&state=${target().searchParams.get('state')}`;
+    };
+
+    await startRecovery();
+    await expect(completeCallback(config)).rejects.toThrow('A fresh sign-in is required');
+    expect(localStorage.getItem('kb.auth.tokens')).toBe(lockedRecord);
+
+    await startRecovery();
+    authTime = Math.floor(Date.now() / 1000);
+    await expect(completeCallback(config)).resolves.toMatchObject({ accessToken: 'a' });
+    expect(readTokens()?.refreshToken).toBe('r');
   });
 });
