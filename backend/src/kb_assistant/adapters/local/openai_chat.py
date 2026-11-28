@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -11,6 +12,11 @@ from strands.types.tools import ToolChoice, ToolSpec
 from kb_assistant.errors import ModelStreamError, error_message
 
 MAX_TOKENS = 2048
+# Once a stream has started, tokens (or a reasoning model's thinking) arrive every fraction
+# of a second. A minute with nothing means the connection is dead, though it may never
+# close; without this the turn would wait for its deadline (failures.md #4). The wait for
+# the first chunk, while the server reads the prompt, is left to the turn deadline.
+STREAM_IDLE_SECONDS = 60.0
 FINISH_REASONS = {
     "stop": "end_turn",
     "tool_calls": "tool_use",
@@ -51,10 +57,13 @@ class OpenAIChat(OpenAIModel):
     finish reason, and servers that reject stream_options.
     """
 
-    def __init__(self, model: str, *, client: Any) -> None:
+    def __init__(
+        self, model: str, *, client: Any, stream_idle_seconds: float = STREAM_IDLE_SECONDS
+    ) -> None:
         super().__init__(client=client, model_id=model, params={"max_tokens": MAX_TOKENS})
         self.openai: AsyncOpenAI = client
         self.model = model
+        self.stream_idle_seconds = stream_idle_seconds
 
     async def _create(self, **request: Any) -> Any:
         try:
@@ -108,7 +117,19 @@ class OpenAIChat(OpenAIModel):
         usage = (0, 0)
         try:
             yield {"messageStart": {"role": "assistant"}}
-            async for chunk in stream:
+            chunks = aiter(stream)
+            started = False
+            while True:
+                try:
+                    async with asyncio.timeout(self.stream_idle_seconds if started else None):
+                        chunk = await anext(chunks)
+                except StopAsyncIteration:
+                    break
+                except TimeoutError as exc:
+                    raise TimeoutError(
+                        f"no data from the model for {self.stream_idle_seconds:g} seconds"
+                    ) from exc
+                started = True
                 if chunk.usage is not None:
                     usage = (chunk.usage.prompt_tokens or 0, chunk.usage.completion_tokens or 0)
                 for choice in chunk.choices:

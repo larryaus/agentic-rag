@@ -136,8 +136,31 @@ from the same flow with judge failures recorded per question instead of ending t
 - **Output:** no answer after 279 s; the app logged `chat request failed after stream
   commit` with `TimeoutError`. The other 5 runs of the same question took 36 to 48 s.
 - **What is wrong:** the user waits almost five minutes and gets nothing. Seen once in
-  the 135 turns run on 2026-11-27 and 2026-11-28; not investigated.
-- **Status:** open, not yet reproduced.
+  the 135 turns run on 2026-11-27 and 2026-11-28.
+- **What happened:** Ollama's log shows the turn's second model call (after the search)
+  ending 23 s in, after 141 generated tokens, with `cancel task`: the only cancelled task
+  in the whole log, so Ollama saw the client go away. The app never saw the stream end:
+  it would then have failed at once ("ended without a finish reason") or called the
+  model again, and Ollama received no request for the next four minutes. The app sat in
+  `async for chunk in stream` (`openai_chat.py`) until the turn deadline. Something
+  between them broke the connection on one side only; Docker Desktop's proxy for
+  `host.docker.internal` is the likely place, but its logs show nothing at that moment,
+  so that is not proven.
+- **Cause in the app:** nothing notices a stream that has gone quiet. The OpenAI SDK's
+  read timeout defaults to 600 s, longer than the 280 s turn deadline. (On AWS, boto3's
+  read timeout is 60 s.)
+- **Fix:** once a stream has sent its first chunk, `OpenAIChat` allows 60 s without data
+  (`STREAM_IDLE_SECONDS`) before failing the call as a model stream error. The wait for
+  the first chunk, while the server reads the prompt, stays with the turn deadline;
+  qwen3's thinking streams as `reasoning` chunks, so a thinking model is not mistaken for
+  a dead one (one question: 1,037 chunks, no gap after the first over 7 s).
+- **Verified (2026-11-29):** a proxy in front of Ollama that, after ~2.9 KB of a streamed
+  answer, closes its Ollama side and sends the app nothing reproduces the failure: with
+  the old code the turn waited for its deadline (149 s of 150 s, `TimeoutError`, Ollama
+  logs `cancel task`); with the fix it ended at 62 s with "The model response stream
+  ended unexpectedly. Please try again." Tests cover a stream that stalls mid-answer and
+  a first chunk that is slow to arrive.
+- **Status:** fixed in the app. What broke the connection is still unknown.
 
 ## Known gaps in the evaluation
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import httpx
@@ -76,8 +77,9 @@ class Answer:
         self.usage = (usage["inputTokens"], usage["outputTokens"])
 
 
-async def answer_from(client, messages=QUESTION):
-    stream = OpenAIChat("m", client=client).stream(messages, [SEARCH_TOOL], "system")
+async def answer_from(client, messages=QUESTION, model=None):
+    model = model or OpenAIChat("m", client=client)
+    stream = model.stream(messages, [SEARCH_TOOL], "system")
     stop = None
     async for event in process_stream(stream):
         if "stop" in event:
@@ -139,6 +141,38 @@ async def test_ollama_style_stop_with_tool_calls_and_missing_ids():
 async def test_finish_reasons(finish, reason):
     answer = await answer_from(client_for(sse(delta("x"), delta(finish=finish))))
     assert answer.reason == reason
+
+
+class Paced(httpx.AsyncByteStream):
+    """A response body sent after a delay, then either ended or held open with no more data."""
+
+    def __init__(self, body: str, *, delay: float = 0, stall: bool = False) -> None:
+        self.body, self.delay, self.stall = body.encode(), delay, stall
+
+    async def __aiter__(self):
+        await asyncio.sleep(self.delay)
+        yield self.body
+        if self.stall:
+            await asyncio.Event().wait()
+
+
+def paced(body: str, **pace) -> httpx.Response:
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Paced(body, **pace))
+
+
+async def test_a_stream_that_goes_quiet_mid_answer_is_a_stream_error():
+    # failures.md #4: the connection went silent mid-answer and the turn waited 280 s.
+    client = client_for(paced(sse(delta("partial"), done=False), stall=True))
+    model = OpenAIChat("m", client=client, stream_idle_seconds=0.2)
+    with pytest.raises(ModelStreamError, match="no data"):
+        await asyncio.wait_for(answer_from(client, model=model), timeout=5)
+
+
+async def test_the_wait_for_the_first_chunk_is_left_to_the_turn_deadline():
+    # Before its first chunk the server is still reading the prompt, which can take a while.
+    client = client_for(paced(sse(delta("late"), delta(finish="stop")), delay=0.5))
+    model = OpenAIChat("m", client=client, stream_idle_seconds=0.2)
+    assert (await answer_from(client, model=model)).text == "late"
 
 
 async def test_mid_stream_error_raises_model_stream_error():
