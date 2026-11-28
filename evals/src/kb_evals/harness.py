@@ -148,16 +148,21 @@ async def answer(client: Any, question: str) -> dict[str, Any]:
 
 
 async def evaluate_answers(client: Any, records: Sequence[GoldenRecord], judge: Any) -> list[Any]:
-    """Asks every question, then has the judge check each answer's expected facts."""
-    from kb_evals.answers import score_answer
+    """Asks every question, then has the judge check each answer's expected facts.
+
+    A judge that gives no usable verdict leaves that answer unjudged; the run goes on.
+    """
+    from kb_evals.answers import JudgeError, score_answer
 
     scores = []
     for record in records:
         reply = await answer(client, record.question)
-        supported = (
-            [False] * len(record.expected_facts)
-            if reply["stopReason"] == "error"
-            else await judge(record.question, reply["text"], record.expected_facts)
-        )
-        scores.append(score_answer(record, reply, supported))
+        supported: list[bool] | None = [False] * len(record.expected_facts)
+        judge_error = None
+        if reply["stopReason"] != "error":
+            try:
+                supported = await judge(record.question, reply["text"], record.expected_facts)
+            except JudgeError as error:
+                supported, judge_error = None, str(error)
+        scores.append(score_answer(record, reply, supported, judge_error))
     return scores

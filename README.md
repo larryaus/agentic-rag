@@ -365,7 +365,9 @@ embedding and hybrid search.
   `EVAL_LLM_BASE_URL`, `EVAL_LLM_MODEL`, `EVAL_EMBEDDING_MODEL`,
   `EVAL_EMBEDDING_DIMENSION` and `EVAL_JUDGE_MODEL` variables point it at any
   OpenAI-compatible endpoint. Reports go to the run summary; there is no answer
-  baseline yet, so it reports rather than fails.
+  baseline yet, so it reports rather than fails. An answer the judge cannot score (its
+  verdict has the wrong number of values, or ran out of tokens) is counted under
+  `judge_failures` and left out of fact recall and refusal; the run goes on.
 
 To run them yourself against a pgvector server, export the model settings the app reads
 (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSION`;

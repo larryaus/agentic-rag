@@ -25,7 +25,7 @@ person). On the 22 questions the judge scored, that review agreed with the judge
 22: 95% Wilson interval 85% to 100%. The two answers the judge could not score were both
 correct.
 
-`python -m kb_evals answers` stops at the first judge failure (#2), so these numbers come
+`python -m kb_evals answers` then stopped at the first judge failure (#2, since fixed), so these numbers come
 from the same flow with judge failures recorded per question instead of ending the run.
 
 ## #1 An out-of-scope answer cites passages that do not answer it
@@ -92,16 +92,20 @@ from the same flow with judge failures recorded per question instead of ending t
   count with `ValueError`, nothing in `evaluate_answers`
   (`evals/src/kb_evals/harness.py:150`) catches it, and the whole run ends with no
   report. The prompt's example, `[true, false]`, also shows two values.
-- **Fix to try:** the judge prompt states the exact count ("return exactly N booleans,
-  one per numbered fact"), and the harness records a judge failure on the question and
-  reports a count of them instead of ending the run.
-- **Verify:** `faq-invoice` judged 5 times returns one boolean each time; a forced judge
-  error still produces a report.
 - **Also seen:** in the 2026-11-28 full run, `faq-invoice` was judged correctly and
   `faq-data-region` failed the same way (`judge must return 1 booleans`) on a correct
   two-sentence answer to a one-fact question. The miscount depends on the answer, not on
   one question.
-- **Status:** open.
+- **Fix:** the judge's message ends "Facts (reply with exactly N booleans)", the system
+  prompt says to judge the numbered facts rather than the parts of the question, and its
+  example no longer shows two values. A verdict that still cannot be used raises
+  `JudgeError`; `evaluate_answers` records it on that answer, the report shows "judge
+  failed: …" in its row and counts `judge_failures`, and fact recall and refusal leave
+  that answer out.
+- **Verified (2026-11-29, qwen3:8b judge):** the saved `faq-invoice` and
+  `faq-data-region` answers that failed before, judged 5 times each, returned one
+  boolean every time. `evals/tests` covers a judge failure in the middle of a run.
+- **Status:** fixed.
 
 ## #3 The judge spends its token budget thinking and returns nothing
 
@@ -112,13 +116,18 @@ from the same flow with judge failures recorded per question instead of ending t
 - **What is wrong:** `max_tokens=512` (`evals/src/kb_evals/answers.py:60`) is too small
   for a reasoning model checking six items. With `JUDGE_MODEL` unset, the model being
   evaluated also judges itself.
-- **Fix to try:** a judge that is not the evaluated model and does not reason at length,
-  or a larger budget; record the judge's `finish_reason` so a truncated verdict is
-  reported as such.
-- **Verify:** `support-escalation-contents` judged 5 times returns a verdict each time.
 - **Also seen:** in the 2026-11-28 full run the answer was one sentence and the judge
   returned a verdict, so whether the budget runs out depends on the answer being judged.
-- **Status:** open.
+- **Fix:** the judge's budget is 4096 tokens, and a reply that stops at
+  `finish_reason=length` is reported as "judge reply was cut off at its 4096-token
+  limit" instead of as a missing verdict. The report title names the judge model, so a
+  run where the model judges itself is visible.
+- **Verified (2026-11-29, qwen3:8b judge):** the saved answer that failed before, judged
+  5 times, returned a verdict every time, in about 9 s each. The count change from #2
+  also applies to this call, and which of the two changes made the difference was not
+  measured. Using a judge other than the evaluated model is still a choice made with
+  `JUDGE_MODEL`.
+- **Status:** fixed.
 
 ## #4 A turn ran into the 280-second deadline and returned nothing
 

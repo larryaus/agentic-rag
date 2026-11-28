@@ -78,19 +78,21 @@ async def run(args: argparse.Namespace) -> int:
 
                 from kb_evals.answers import LlmJudge, report_answers, summarize_answers
 
+                judge_model = os.environ.get("JUDGE_MODEL") or settings.llm_model
                 judge = LlmJudge(
                     AsyncOpenAI(
                         base_url=os.environ.get("JUDGE_BASE_URL") or settings.llm_base_url,
                         api_key=os.environ.get("JUDGE_API_KEY") or settings.llm_key,
                     ),
-                    os.environ.get("JUDGE_MODEL") or settings.llm_model,
+                    judge_model,
                 )
                 answered = await harness.evaluate_answers(client, records, judge)
                 summary = summarize_answers(answered)
+                title = f"Answers: {settings.llm_model} (judge: {judge_model})"
                 publish(
                     args.out,
                     "answers",
-                    report_answers(f"Answers: {settings.llm_model}", summary, answered),
+                    report_answers(title, summary, answered),
                     {"summary": summary, "records": [asdict(score) for score in answered]},
                 )
                 return 0

@@ -17,9 +17,17 @@ from kb_evals.models import GoldenRecord
 JUDGE_PROMPT = """You grade answers from a company knowledge-base assistant.
 For each numbered fact, decide whether the answer states it or clearly implies it. Wording
 may differ, but numbers, durations, amounts and names must match the fact.
-Reply with JSON only, one boolean per fact in order: {"supported": [true, false]}"""
+Judge the numbered facts, not the parts of the question. Reply with JSON only, one boolean
+per fact in order: {"supported": [...]}"""
+
+# Room for a reasoning model to think before its verdict; 512 ran out (failures.md #3).
+JUDGE_MAX_TOKENS = 4096
 
 Judge = Callable[[str, str, Sequence[str]], Awaitable[list[bool]]]
+
+
+class JudgeError(ValueError):
+    """The judge gave no usable verdict; the answer is reported unjudged."""
 
 
 def parse_verdict(reply: str, count: int) -> list[bool]:
@@ -27,14 +35,17 @@ def parse_verdict(reply: str, count: int) -> list[bool]:
     reply = re.sub(r"(?s)<think>.*?(?:</think>|$)", "", reply)
     objects = re.findall(r"\{[^{}]*\}", reply)
     if not objects:
-        raise ValueError("judge reply has no JSON object")
-    supported = json.loads(objects[-1]).get("supported")
+        raise JudgeError("judge reply has no JSON object")
+    try:
+        supported = json.loads(objects[-1]).get("supported")
+    except json.JSONDecodeError as error:
+        raise JudgeError("judge reply is not valid JSON") from error
     if (
         not isinstance(supported, list)
         or len(supported) != count
         or not all(isinstance(value, bool) for value in supported)
     ):
-        raise ValueError(f"judge must return {count} booleans")
+        raise JudgeError(f"judge must return {count} booleans")
     return supported
 
 
@@ -47,29 +58,40 @@ class LlmJudge:
 
     async def __call__(self, question: str, answer: str, facts: Sequence[str]) -> list[bool]:
         numbered = "\n".join(f"{index}. {fact}" for index, fact in enumerate(facts, 1))
+        count = f"exactly {len(facts)} boolean{'' if len(facts) == 1 else 's'}"
         response = await self.client.chat.completions.create(
             model=self.model,
             messages=[
                 {"role": "system", "content": JUDGE_PROMPT},
                 {
                     "role": "user",
-                    "content": f"Question: {question}\n\nAnswer:\n{answer}\n\nFacts:\n{numbered}",
+                    "content": f"Question: {question}\n\nAnswer:\n{answer}\n\n"
+                    f"Facts (reply with {count}):\n{numbered}",
                 },
             ],
             temperature=0,
-            max_tokens=512,
+            max_tokens=JUDGE_MAX_TOKENS,
         )
-        return parse_verdict(response.choices[0].message.content or "", len(facts))
+        choice = response.choices[0]
+        if choice.finish_reason == "length":
+            raise JudgeError(f"judge reply was cut off at its {JUDGE_MAX_TOKENS}-token limit")
+        return parse_verdict(choice.message.content or "", len(facts))
 
 
 @dataclass(frozen=True)
 class AnswerScore:
     id: str
     answerable: bool
-    supported: list[bool]
+    # None when the judge gave no verdict; judge_error says why.
+    supported: list[bool] | None
     cited: list[str]
     expected_sources: list[str]
     stop_reason: str
+    judge_error: str | None = None
+
+    @property
+    def judged(self) -> bool:
+        return self.supported is not None
 
     @property
     def fact_recall(self) -> float:
@@ -82,10 +104,15 @@ class AnswerScore:
     @property
     def refused(self) -> bool:
         # An uncovered question's fact says the assistant declined; it must cite nothing.
-        return all(self.supported) and not self.cited
+        return self.supported is not None and all(self.supported) and not self.cited
 
 
-def score_answer(record: GoldenRecord, reply: dict[str, Any], supported: list[bool]) -> AnswerScore:
+def score_answer(
+    record: GoldenRecord,
+    reply: dict[str, Any],
+    supported: list[bool] | None,
+    judge_error: str | None = None,
+) -> AnswerScore:
     return AnswerScore(
         id=record.id,
         answerable=record.answerable,
@@ -93,15 +120,18 @@ def score_answer(record: GoldenRecord, reply: dict[str, Any], supported: list[bo
         cited=list(dict.fromkeys(reply["citations"])),
         expected_sources=list(record.expected_sources),
         stop_reason=reply["stopReason"],
+        judge_error=judge_error,
     )
 
 
 def summarize_answers(scores: Sequence[AnswerScore]) -> dict[str, float]:
+    """Judged metrics count only judged answers; judge_failures says how many were not."""
     covered = [score for score in scores if score.answerable]
-    uncovered = [score for score in scores if not score.answerable]
+    judged = [score for score in covered if score.judged]
+    uncovered = [score for score in scores if not score.answerable and score.judged]
     cited = [score for score in covered if score.cited]
     summary = {
-        "fact_recall": sum(score.fact_recall for score in covered) / len(covered) if covered else 0.0,
+        "fact_recall": sum(score.fact_recall for score in judged) / len(judged) if judged else 0.0,
         "cites_expected_source": sum(score.cites_expected for score in covered) / len(covered)
         if covered
         else 0.0,
@@ -114,6 +144,7 @@ def summarize_answers(scores: Sequence[AnswerScore]) -> dict[str, float]:
         else 0.0,
         "refusal": sum(score.refused for score in uncovered) / len(uncovered) if uncovered else 0.0,
         "errors": float(sum(score.stop_reason == "error" for score in scores)),
+        "judge_failures": float(sum(not score.judged for score in scores)),
     }
     return {name: round(value, 4) for name, value in summary.items()}
 
@@ -123,7 +154,11 @@ def report_answers(title: str, summary: dict[str, float], scores: Sequence[Answe
     lines += [f"| {name} | {value:.4f} |" for name, value in summary.items()]
     lines += ["", "| Record | Facts supported | Cited | Stop reason |", "|---|---|---|---|"]
     for score in scores:
-        facts = f"{sum(score.supported)}/{len(score.supported)}"
+        facts = (
+            f"{sum(score.supported)}/{len(score.supported)}"
+            if score.supported is not None
+            else f"judge failed: {score.judge_error}"
+        )
         cited = ", ".join(score.cited) or "none"
         lines.append(f"| {score.id} | {facts} | {cited} | {score.stop_reason} |")
     return "\n".join(lines) + "\n"
