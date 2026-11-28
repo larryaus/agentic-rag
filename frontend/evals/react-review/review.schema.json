@@ -1,0 +1,53 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string",
+            "enum": [
+              "react/missing-effect-dependency",
+              "react/stale-closure",
+              "typescript/unsafe-any",
+              "api/unhandled-error",
+              "react/unstable-effect-dependency",
+              "async/stale-response",
+              "a11y/missing-label",
+              "tests/missing-branch-coverage",
+              "security/unsanitized-html"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "suggestedFix": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ruleId",
+          "severity",
+          "explanation",
+          "suggestedFix"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "findings"
+  ],
+  "additionalProperties": false
+}
