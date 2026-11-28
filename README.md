@@ -380,6 +380,10 @@ Each run uses a fresh database on that server and drops it afterwards. The sampl
 small (eight chunks), so these numbers move in large steps; a larger corpus would make
 them more sensitive.
 
+[Frontend code review evaluations](frontend/evals/react-review/README.md) use ten
+React and TypeScript cases to grade review findings and compare versions of the
+reviewer's `SKILL.md`.
+
 ## Observability
 
 Every chat turn logs one `chat turn completed` record in both deployments. It holds the

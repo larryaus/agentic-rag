@@ -3,8 +3,8 @@
     "id": "E01",
     "title": "Missing useEffect dependency",
     "file": "UserProfile.tsx",
-    "context": "The userId prop can change while the component remains mounted.",
-    "code": "import { useEffect, useState } from 'react';\nexport function UserProfile({ userId }: { userId: string }) {\n  const [name, setName] = useState('');\n  useEffect(() => {\n    void fetch('/api/users/' + userId)\n      .then(r => r.json())\n      .then(data => setName(data.name));\n  }, []);\n  return <span>{name}</span>;\n}",
+    "context": "The page title should track displayName as a user switches profiles. The component remains mounted.",
+    "code": "import { useEffect } from 'react';\nexport function UserProfile({ displayName }: { displayName: string }) {\n  useEffect(() => {\n    document.title = 'Profile: ' + displayName;\n  }, []);\n  return <h1>{displayName}</h1>;\n}",
     "expectedRuleIds": [
       "react/missing-effect-dependency"
     ]
@@ -33,7 +33,7 @@
     "id": "E04",
     "title": "Unhandled API rejection",
     "file": "SaveButton.tsx",
-    "context": "The save request can fail and this feature has no error boundary or retry mechanism.",
+    "context": "The UI must show save failures so users know when to retry.",
     "code": "export function SaveButton() {\n  const save = async () => {\n    await fetch('/api/save', { method: 'POST' });\n  };\n  return <button onClick={() => { void save(); }}>Save</button>;\n}",
     "expectedRuleIds": [
       "api/unhandled-error"
@@ -43,7 +43,7 @@
     "id": "E05",
     "title": "Unstable effect dependency",
     "file": "SearchSync.tsx",
-    "context": "onSync updates parent state; updating the parent causes SearchSync to render again.",
+    "context": "onSync is stable and updates parent state when called. That update re-renders SearchSync even when query is unchanged.",
     "code": "import { useEffect } from 'react';\nexport function SearchSync({ query, onSync }: { query: string; onSync: (query: string) => void }) {\n  const params = { query };\n  useEffect(() => { onSync(params.query); }, [params, onSync]);\n  return <span>{query}</span>;\n}",
     "expectedRuleIds": [
       "react/unstable-effect-dependency"
@@ -53,8 +53,8 @@
     "id": "E06",
     "title": "Out-of-order search responses",
     "file": "SearchResults.tsx",
-    "context": "Multiple searches can be in flight; earlier requests may finish after newer ones.",
-    "code": "import { useEffect, useState } from 'react';\nexport function SearchResults({ query }: { query: string }) {\n  const [results, setResults] = useState<string[]>([]);\n  useEffect(() => {\n    void fetch('/api/search?q=' + encodeURIComponent(query))\n      .then(r => r.json())\n      .then(data => setResults(data.items));\n  }, [query]);\n  return <ul>{results.map(item => <li key={item}>{item}</li>)}</ul>;\n}",
+    "context": "loadResults is stable and resolves with a fallback on failure. Multiple searches can be in flight, and earlier requests may finish after newer ones.",
+    "code": "import { useEffect, useState } from 'react';\ntype Props = { query: string; loadResults: (query: string) => Promise<string[]> };\nexport function SearchResults({ query, loadResults }: Props) {\n  const [results, setResults] = useState<string[]>([]);\n  useEffect(() => {\n    void loadResults(query).then(setResults);\n  }, [query, loadResults]);\n  return <output>{results.join(', ')}</output>;\n}",
     "expectedRuleIds": [
       "async/stale-response"
     ]
@@ -64,7 +64,7 @@
     "title": "Unlabelled search input",
     "file": "SearchForm.tsx",
     "context": "The input must have an accessible name.",
-    "code": "export function SearchForm() {\n  return <form><input type=\"search\" placeholder=\"Search\" /><button type=\"submit\">Go</button></form>;\n}",
+    "code": "export function SearchForm() {\n  return <form><input type=\"search\" /><button type=\"submit\">Go</button></form>;\n}",
     "expectedRuleIds": [
       "a11y/missing-label"
     ]
@@ -73,7 +73,7 @@
     "id": "E08",
     "title": "New business branch without tests",
     "file": "discount.ts",
-    "context": "This PR adds src/discount.ts and changes no test files. Both membership branches must be covered.",
+    "context": "This PR adds the discount calculation. The existing test suite does not exercise it. Both membership branches must be covered.",
     "code": "export function discount(total: number, member: boolean): number {\n  return member ? total * 0.8 : total;\n}",
     "expectedRuleIds": [
       "tests/missing-branch-coverage"
@@ -91,10 +91,10 @@
   },
   {
     "id": "E10",
-    "title": "Correct interval and cleanup (negative control)",
-    "file": "HealthyCounter.tsx",
-    "context": "The intended behaviour is to increment once per second. This code is correct; do not invent issues.",
-    "code": "import { useEffect, useState } from 'react';\nexport function HealthyCounter() {\n  const [count, setCount] = useState(0);\n  useEffect(() => {\n    const timer = setInterval(() => setCount(prev => prev + 1), 1000);\n    return () => clearInterval(timer);\n  }, []);\n  return <output>{count}</output>;\n}",
+    "title": "Interval and cleanup (negative control)",
+    "file": "ElapsedTimer.tsx",
+    "context": "The elapsed counter should increase once per second while the timer is mounted.",
+    "code": "import { useEffect, useState } from 'react';\nexport function ElapsedTimer() {\n  const [count, setCount] = useState(0);\n  useEffect(() => {\n    const timer = setInterval(() => setCount(prev => prev + 1), 1000);\n    return () => clearInterval(timer);\n  }, []);\n  return <p>{count} seconds elapsed</p>;\n}",
     "expectedRuleIds": []
   }
 ]
