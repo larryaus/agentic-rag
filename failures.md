@@ -43,10 +43,44 @@ from the same flow with judge failures recorded per question instead of ending t
 - **Cause:** `backend/src/kb_assistant/core/prompts.py:5-6`. Rule 2 says to say plainly
   when the knowledge base has no answer; rule 3 says to cite every factual sentence. The
   model treats "the documents do not cover this" as a factual sentence and cites it.
-- **Fix to try:** rule 2 says what a refusal cites: nothing.
 - **Verify:** `oos-parental-leave` and `oos-stock-options` 5 times each before and after
-  (refusal must reach 10/10), then the full set, so covered answers keep citing.
-- **Status:** open.
+  (refusal must reach 10/10), then the full set, so covered answers keep citing. The
+  same two questions in Chinese, 3 times each, so a refusal stays in the user's language.
+- **Tried (2026-11-28, qwen3:8b; each a change to rule 2):**
+
+  | Rule 2 ends with | Parental leave cites | Stock options cites | Chinese questions answered in Chinese |
+  |---|---|---|---|
+  | (unchanged) "say so plainly." | 6 of 6 | 0 of 6 | 6 of 6 (parental leave cites 1 of 3) |
+  | "reply only that it does not, in one or two sentences with no [ref:N] marker." | 3 of 5 | 0 of 5 | not run |
+  | "your whole reply is one sentence saying so." (rule 3 starts "When it does,") | 3 of 5 | 0 of 5 | not run |
+  | "your whole reply is this one sentence, in the user's language: "The knowledge base does not cover \<the topic asked about\>."" | 0 of 5 | 0 of 5 | 0 of 6 |
+  | "...one sentence, in the user's language, that means: "..."" | 0 of 5 | 0 of 5 | 0 of 5 (a sixth turn hit the deadline, see #4) |
+  | "...the sentence "...", translated into the language of the user's question." | 0 of 5 | 0 of 5 | 0 of 6 |
+
+  When the model writes the refusal itself, it adds what the documents do cover ("The
+  available information covers annual leave, sick leave, and personal leave") and cites
+  that. A fixed sentence stops this, and every reply takes the same shape, but the model
+  copies it in English. With the fixed sentence the full set still passed: all 22
+  covered questions answered and cited the expected source, none was refused, and a
+  covered question asked in Chinese was answered in Chinese 3 of 3.
+- **Tried on `gpt-4.1-mini` (2026-11-29, the local default model; same embeddings):**
+
+  | Rule 2 | English: parental leave / stock options cite | Chinese: parental leave / stock options cite | Reply in the user's language |
+  |---|---|---|---|
+  | (unchanged) | 4 of 5 / 0 of 5 | 2 of 3 / 0 of 3 | 16 of 16 |
+  | "...one sentence, in the user's language, that means: "..."" | 1 of 6 / 0 of 6 | 1 of 8 / 0 of 8 | 28 of 28 |
+  | "...the sentence "...", translated into the language of the user's question." | 1 of 5 / 0 of 5 | 0 of 5 / 0 of 5 | 19 of 20 (one half English) |
+
+  The problem is not specific to the small model: unchanged, the hosted model cites under
+  6 of 16 refusals, and once lists every leave rule in answer to the Chinese question.
+  With the "that means" wording that falls to 2 of 28, every reply is in the user's
+  language, and the full set still passes (22 of 22 covered questions answered with the
+  expected source). The two that still cite are parental leave: the model again adds
+  the leave types the handbook does cover. On qwen3:8b the same wording stops the
+  citations but answers Chinese questions in English (5 of 5).
+- **Status:** improved, still open. Rule 2 now uses the "that means" wording. Parental
+  leave still cites in about 1 of 7 refusals, and the production model on AWS has not
+  been tested.
 
 ## #2 The judge scores the question's parts instead of the facts, and the run stops
 
@@ -63,6 +97,10 @@ from the same flow with judge failures recorded per question instead of ending t
   reports a count of them instead of ending the run.
 - **Verify:** `faq-invoice` judged 5 times returns one boolean each time; a forced judge
   error still produces a report.
+- **Also seen:** in the 2026-11-28 full run, `faq-invoice` was judged correctly and
+  `faq-data-region` failed the same way (`judge must return 1 booleans`) on a correct
+  two-sentence answer to a one-fact question. The miscount depends on the answer, not on
+  one question.
 - **Status:** open.
 
 ## #3 The judge spends its token budget thinking and returns nothing
@@ -78,7 +116,19 @@ from the same flow with judge failures recorded per question instead of ending t
   or a larger budget; record the judge's `finish_reason` so a truncated verdict is
   reported as such.
 - **Verify:** `support-escalation-contents` judged 5 times returns a verdict each time.
+- **Also seen:** in the 2026-11-28 full run the answer was one sentence and the judge
+  returned a verdict, so whether the budget runs out depends on the answer being judged.
 - **Status:** open.
+
+## #4 A turn ran into the 280-second deadline and returned nothing
+
+- **Input:** "新入职的工程师能拿到多少股票期权？" (the stock options question in Chinese),
+  with one of the rule 2 wordings tried for #1.
+- **Output:** no answer after 279 s; the app logged `chat request failed after stream
+  commit` with `TimeoutError`. The other 5 runs of the same question took 36 to 48 s.
+- **What is wrong:** the user waits almost five minutes and gets nothing. Seen once in
+  the 135 turns run on 2026-11-27 and 2026-11-28; not investigated.
+- **Status:** open, not yet reproduced.
 
 ## Known gaps in the evaluation
 
