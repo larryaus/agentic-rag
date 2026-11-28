@@ -8,6 +8,7 @@ export default defineConfig({
     include: [
       'shared/src/__tests__/**/*.test.ts',
       'frontend/src/__tests__/**/*.{test,spec}.{ts,tsx}',
+      'frontend/evals/react-review/**/*.test.mjs',
       'infra/test/**/*.test.ts',
     ],
     environment: 'node',

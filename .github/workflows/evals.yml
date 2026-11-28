@@ -1,9 +1,8 @@
 name: Evals
 
-# Runs the golden dataset against real models: retrieval with a real embedding model, and
-# full answers scored by a model judge. CI's retrieval gate uses fake embeddings and runs
-# on every pull request; this measures quality, so it runs weekly and on demand, and only
-# where a model key is configured.
+# Replay frontend code reviews weekly and on demand. Run retrieval and answer
+# evaluations with real models when a model key is configured. CI runs the
+# deterministic frontend and retrieval checks on every pull request.
 on:
   schedule:
     - cron: '17 3 * * 1'
@@ -13,6 +12,18 @@ permissions:
   contents: read
 
 jobs:
+  frontend-review:
+    name: React and TypeScript code review
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:react-review
+
   configured:
     name: Check for a model key
     runs-on: ubuntu-latest

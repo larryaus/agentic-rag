@@ -38,8 +38,8 @@ export default tseslint.config(
     },
   },
   {
-    // Local development scripts: plain Node ESM, not part of any build output.
-    files: ['tools/**/*.mjs'],
+    // Local development and evaluation scripts use Node ESM.
+    files: ['tools/**/*.mjs', 'frontend/evals/react-review/**/*.mjs'],
     languageOptions: {
       globals: { ...globals.node },
     },
